@@ -1103,19 +1103,17 @@ class TiltBallGame {
             this.funnelX = f.x; this.funnelY = f.y;
         }
 
-        for (let i = 0; i < cfg.obstacles;       i++) this.spawnObstacle(false, cfg);
-        for (let i = 0; i < cfg.movingObstacles; i++) this.spawnObstacle(true,  cfg);
+        const driftAmp = ['grandmaster','ultimate'].includes(cfg.difficulty) ? 40 : (cfg.difficulty === 'master' ? 25 : 0);
+        this._driftAmp = driftAmp;
         const lvlN = this.gameMode === 'endless' ? this.endlessLevel + 5 : this.level;
         const mineCount = lvlN < 6 ? 0 : Math.min(1 + Math.floor((lvlN - 6) / 12), 6);
-        for (let i = 0; i < mineCount; i++) {
-            this.spawnObstacle(false, cfg);
-            const m = this.obstacles[this.obstacles.length - 1];
-            m.type = 'mine'; m.w = m.h = 24; m.isMoving = false;
-        }
+        for (let i = 0; i < mineCount; i++) this.spawnObstacle(false, cfg, true);   // mines first so a crowded board never drops them
+        for (let i = 0; i < cfg.obstacles;       i++) this.spawnObstacle(false, cfg);
+        for (let i = 0; i < cfg.movingObstacles; i++) this.spawnObstacle(true,  cfg);
         if (cfg.specialMechanic === 'maze') this.addMazeWalls(fs);
         this._bounceMul = cfg.specialMechanic === 'bouncy' ? 1.4 : 1;
         this.powerups = []; this.freezeTicks = 0; this.slowTicks = 0; this.timerFreeze = 0; this.invuln = 0; this.mvScale = 1;
-        const amp = ['grandmaster','ultimate'].includes(cfg.difficulty) ? 40 : (cfg.difficulty === 'master' ? 25 : 0);
+        const amp = driftAmp;
         this.funnelDrift = amp ? { baseX: this.funnelX, baseY: this.funnelY, ax: amp, ay: amp * 0.8, speed: 0.6 + this.rand() * 0.4, phase: this.rand() * 6.28 } : null;
         this.spawnPowerup(cfg, fs);
 
@@ -1143,43 +1141,45 @@ class TiltBallGame {
         }
     }
 
-    spawnObstacle(isMoving, cfg) {
+    // How far a hazard can reach from its centre, and every spot its centre can ever be (its whole path).
+    hazardReach(o) {
+        if (o.type === 'laser') return o.laserLength / 2 + 4;
+        if (o.type === 'circle' || o.type === 'mine' || o.type === 'spinner') return o.w / 2 + 4;
+        return Math.hypot(o.w, o.h) / 2;
+    }
+    hazardPath(o) {
+        if (!o.isMoving) return [[o.x + o.w / 2, o.y + o.h / 2]];
+        const pts = [[o.startX + o.w / 2, o.startY + o.h / 2]], n = 24, W = this.W, H = this.H;
+        for (let i = 0; i < n; i++) {
+            const t = i / n * Math.PI * 2;
+            let x, y;
+            if      (o.dir === 'x')     { x = o.startX + Math.sin(t) * o.range; y = o.startY; }
+            else if (o.dir === 'y')     { x = o.startX; y = o.startY + Math.sin(t) * o.range; }
+            else if (o.dir === 'orbit') { x = o.orbitCx + Math.cos(t) * o.orbitR - o.w / 2; y = o.orbitCy + Math.sin(t) * o.orbitR - o.h / 2; }
+            else                        { x = o.startX + Math.sin(t) * o.range * .7; y = o.startY + Math.cos(t) * o.range * .7; }
+            x = Math.max(5, Math.min(x, W - o.w - 5)); y = Math.max(5, Math.min(y, H - o.h - 5));
+            pts.push([x + o.w / 2, y + o.h / 2]);
+        }
+        return pts;
+    }
+    // True when the hazard, anywhere along its path and at its full reach, stays clear of the funnel (and its drift) and the start spot.
+    hazardClear(o, fcx, fcy, fr) {
+        const pad = 20 + (this._driftAmp || 0), r = this.hazardReach(o);
+        const block = o.type === 'rect' && !o.isMoving;   // a still block: measure to its real edges, not a circle around it
+        const dist = (cx, cy, px, py) => {
+            if (!block) return Math.hypot(cx - px, cy - py) - r;
+            const nx = Math.max(o.x, Math.min(px, o.x + o.w)), ny = Math.max(o.y, Math.min(py, o.y + o.h));
+            return Math.hypot(px - nx, py - ny);
+        };
+        return this.hazardPath(o).every(([cx, cy]) => dist(cx, cy, fcx, fcy) >= fr + pad && dist(cx, cy, 165, 165) >= 10 + 30);
+    }
+
+    spawnObstacle(isMoving, cfg, asMine) {
         const fs   = Math.max(cfg.funnelSize, 30);
         const mech = cfg.specialMechanic;
-        const size = 20 + this.rand() * 15;
-        let x, y, valid = false;
-
-        for (let a = 0; a < 100; a++) {
-            const fcx = this.funnelX + fs/2, fcy = this.funnelY + fs/2;
-            const pp  = this.rand();
-            const pv  = (this.rand()-.5) * 120;
-            const pa  = Math.atan2(fcy-165, fcx-165);
-            const perp = pa + Math.PI/2;
-            x = (165 + (fcx-165)*pp + Math.cos(perp)*pv);
-            y = (165 + (fcy-165)*pp + Math.sin(perp)*pv);
-            x = Math.max(20, Math.min(x, this.W-size-20));
-            y = Math.max(20, Math.min(y, this.H-size-20));
-
-            const dBall = Math.hypot(x+size/2-165, y+size/2-165);
-
-            const overlap = !(
-                x+size  < this.funnelX-20 ||
-                x       > this.funnelX+fs+20 ||
-                y+size  < this.funnelY-20 ||
-                y       > this.funnelY+fs+20
-            );
-
-            const tooClose = this.obstacles.some(o =>
-                Math.hypot(x+size/2 - o.x-o.w/2, y+size/2 - o.y-o.h/2) < (size+o.w)/2 + 15
-            );
-
-            if (dBall >= 50 && !overlap && !tooClose) { valid = true; break; }
-        }
-
-        if (!valid) {
-            x = 30 + this.rand() * (this.W - 60 - size);
-            y = 30 + this.rand() * (this.H - 60 - size);
-        }
+        const size = asMine ? 24 : 20 + this.rand() * 15;
+        const fcx = this.funnelX + fs/2, fcy = this.funnelY + fs/2, fr = fs / 2;
+        if (asMine) isMoving = false;
 
         const dirs      = ['x','y','diag'];
         const speedMul  = ['chaos','chaos_mode','ultimate','ultimate_precision'].includes(mech) ? 1.4 : 1;
@@ -1197,20 +1197,53 @@ class TiltBallGame {
         if (mech === 'rotating' && type === 'rect' && this.rand() < 0.5) type = 'spinner';
         if ((mech === 'chaos' || mech === 'chaos_mode') && this.rand() < 0.4) type = this.rand() < 0.5 ? 'laser' : 'spinner';
         if ((mech === 'master_challenge' || mech === 'ultimate_precision') && this.rand() < 0.25) type = 'laser';
+        if (asMine) type = 'mine';
 
         let laserAngle = this.rand() * Math.PI;
         let laserLength = 50 + this.rand() * 60;
         let laserSweepSpeed = (0.015 + this.rand() * 0.02) * (this.rand() < 0.5 ? 1 : -1);
 
-        this.obstacles.push({
-            x, y, w: size, h: size,
-            isMoving, dir, speed, range, startX: x, startY: y, phase,
+        const o = {
+            x: 0, y: 0, w: size, h: size,
+            isMoving, dir, speed, range, startX: 0, startY: 0, phase,
             type,
             spinAngle: 0, spinSpeed: (0.02 + this.rand() * 0.03) * (this.rand() < 0.5 ? 1 : -1),
             laserAngle, laserLength, laserSweepSpeed,
             hitThisLevel: false,
-            orbitCx: this.funnelX + fs/2, orbitCy: this.funnelY + fs/2, orbitR: 50 + range
-        });
+            orbitCx: fcx, orbitCy: fcy, orbitR: 50 + range
+        };
+        const reach = this.hazardReach(o);
+        if (dir === 'orbit' && isMoving) o.orbitR = Math.max(o.orbitR, reach + fr + 18 + (this._driftAmp || 0) + 4);
+
+        // First look in the band between the start spot and the funnel (keeps the usual feel), then anywhere on the board.
+        let placed = false;
+        for (let a = 0; a < 320 && !placed; a++) {
+            let x, y;
+            if (a < 80) {
+                const pp  = this.rand();
+                const pv  = (this.rand()-.5) * 120;
+                const pa  = Math.atan2(fcy-165, fcx-165);
+                const perp = pa + Math.PI/2;
+                x = (165 + (fcx-165)*pp + Math.cos(perp)*pv);
+                y = (165 + (fcy-165)*pp + Math.sin(perp)*pv);
+            } else {
+                x = 20 + this.rand() * (this.W - 40 - size);
+                y = 20 + this.rand() * (this.H - 40 - size);
+            }
+            x = Math.max(20, Math.min(x, this.W-size-20));
+            y = Math.max(20, Math.min(y, this.H-size-20));
+            o.x = o.startX = x; o.y = o.startY = y;
+            if (isMoving && dir !== 'orbit') o.range = range * Math.max(0.35, 1 - a / 220);   // a crowded board gets shorter paths, not fewer hazards
+            if (!this.hazardClear(o, fcx, fcy, fr)) continue;
+            const cx = x + size/2, cy = y + size/2;
+            const tooClose = this.obstacles.some(q => !q.isMoving && !isMoving &&
+                Math.hypot(cx - (q.x + q.w/2), cy - (q.y + q.h/2)) < (q.type === 'rect' || q.type === 'circle' ? q.w / 2 * 1.15 : this.hazardReach(q)) + (o.type === 'rect' || o.type === 'circle' ? o.w / 2 * 1.15 : reach) + 8);
+            const tooCloseMoving = this.obstacles.some(q => Math.hypot(cx - (q.startX + q.w/2), cy - (q.startY + q.h/2)) < (size + q.w)/2 + 15);
+            if (!tooClose && !tooCloseMoving) placed = true;
+        }
+        if (!placed) return null;   // no safe spot left: skip this hazard rather than put it on the funnel
+        this.obstacles.push(o);
+        return o;
     }
 
     addMazeWalls(fs) {
