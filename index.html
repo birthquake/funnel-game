@@ -3105,7 +3105,11 @@ class TiltBallGame {
 
     // ---- Daily leaderboard ----------------------------------------------
     lbEnabled() { return !!(LB_URL && LB_KEY && window.fetch); }
-    lbHeaders() { return { apikey: LB_KEY, Authorization: 'Bearer ' + LB_KEY, 'Content-Type': 'application/json' }; }
+    lbHeaders() {
+        const h = { apikey: LB_KEY, 'Content-Type': 'application/json' };
+        if (!LB_KEY.startsWith('sb_')) h.Authorization = 'Bearer ' + LB_KEY;   // new publishable keys are not JWTs, so they go in apikey only
+        return h;
+    }
     lbId() {
         try {
             let id = localStorage.getItem('tiltSphereId');
