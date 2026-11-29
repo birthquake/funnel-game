@@ -35,4 +35,5 @@ Sensitivity, sound, haptics, ball trail, music, auto-pause, assist, and a high-c
 ## Development
 
 Everything lives in `index.html` (one `TiltBallGame` class). Progress is saved in the browser's `localStorage`. When you change `index.html`, bump the `CACHE` name in `sw.js` so installed copies pick up the update.
+- **Engagement pack:** weekly leaderboard tab and a "points to next rank" message after Daily runs, nickname on friend challenge links, three streak reward ball skins (Ember 3 days, Aurora 7, Cosmic 14), Practice mode on the level map (no lives, nothing saved), a tip after two fails on a level, and faster music in Rush.
 - **Daily leaderboard:** optional online top 10 for each Daily Challenge. It stays hidden until a Supabase project is connected (run `supabase-setup.sql`, then fill in `LB_URL` and `LB_KEY` near the bottom of `index.html`).
