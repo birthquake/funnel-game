@@ -1747,10 +1747,6 @@ class TiltBallGame {
         if (this.tutorialActive && this.gameRunning && !this.levelIntroActive) this.drawTutorial(ctx);
         if (this.joystickActive && this.gameRunning && !this.gamePaused && !this.levelIntroActive) this.drawJoystick(ctx);
         if (this.levelIntroActive) this.drawLevelIntro(ctx);
-        if (this._recs && this._recs.length && !this.levelIntroActive) {
-            ctx.save(); ctx.globalAlpha = 0.45; ctx.fillStyle = '#fff'; ctx.font = '600 10px sans-serif'; ctx.textAlign = 'center';
-            ctx.fillText('TiltSphere  funnel-game.vercel.app', this.W / 2, this.H - 7); ctx.restore();
-        }
 
         ctx.restore();
 
