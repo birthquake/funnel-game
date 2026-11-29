@@ -1,0 +1,6 @@
+{
+  "name": "tiltsphere",
+  "private": true,
+  "scripts": { "test": "node tests/all.js" },
+  "devDependencies": { "jsdom": "^31.0.1" }
+}

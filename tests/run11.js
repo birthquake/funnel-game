@@ -1,0 +1,25 @@
+const {JSDOM}=require('jsdom'); const fs=require('fs');
+const html=fs.readFileSync(require('path').join(__dirname,'..','index.html'),'utf8');
+const dom=new JSDOM(html,{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/',
+ beforeParse(w){ w.HTMLCanvasElement.prototype.getContext=()=>new Proxy({}, {get:(t,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(typeof k==='string'?()=>{}:undefined),set:()=>true});
+  w.matchMedia=()=>({matches:false,addEventListener(){}}); w.AudioContext=function(){return {createOscillator(){return {connect(){},start(){},stop(){},frequency:{setValueAtTime(){},exponentialRampToValueAtTime(){}},type:''}},createGain(){return {connect(){},gain:{setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}}}},destination:{},currentTime:0}}; }});
+const w=dom.window, errs=[]; w.addEventListener('error',e=>errs.push(e.message)); let fails=0; const ok=(c,m)=>{if(!c)fails++;console.log((c?'PASS ':'FAIL ')+m)};
+const emoji=/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B50}\u{23E9}-\u{23FA}\u{25B6}\u{FE0F}\u{2630}]/u;
+setTimeout(()=>{ const g=w.eval('game'), d=w.document, H=3600000; const shown=()=>d.getElementById('welcomeModal').style.display==='flex';
+ const reset=()=>{ d.getElementById('welcomeModal').style.display='none'; g.gameRunning=false; };
+ g.level=12; g.maxLevel=12; reset();
+ w.localStorage.removeItem('tiltSphereLastSeen'); ok(g.maybeShowWelcome()===false&&!shown(),'no prompt on a first visit');
+ w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-1*H)); ok(g.maybeShowWelcome()===false&&!shown(),'no prompt after 1 hour');
+ w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-5*H)); w.localStorage.removeItem('tiltSphereDailyScores'); w.localStorage.removeItem('tiltSphereStreak');
+ ok(g.maybeShowWelcome()===true&&shown(),'prompt after 5 hours'); ok(/5 hours/.test(d.getElementById('welcomeMsg').textContent)&&/Level 12/.test(d.getElementById('welcomeMsg').textContent),'says how long and which level: '+d.getElementById('welcomeMsg').textContent);
+ ok(d.getElementById('welcomeContinue').textContent==='Continue - Level 12','continue button names the level'); ok(/Daily Challenge is ready/.test(d.getElementById('welcomeStreak').textContent),'daily nudge without a streak');
+ reset(); w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-50*H)); const y=g.dateStr(new Date(Date.now()-864e5)); w.localStorage.setItem('tiltSphereStreak',JSON.stringify({last:y,count:6}));
+ g.maybeShowWelcome(); ok(/2 days/.test(d.getElementById('welcomeMsg').textContent),'days when away long'); ok(/keep your 6 day streak/.test(d.getElementById('welcomeStreak').textContent),'streak at risk message: '+d.getElementById('welcomeStreak').textContent);
+ reset(); const today=g.getDailyDateString(); w.localStorage.setItem('tiltSphereDailyScores',JSON.stringify({[today]:{score:1,level:1}})); w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-10*H)); g.maybeShowWelcome(); ok(shown()&&d.getElementById('welcomeDaily').style.display==='none','daily button hidden when already played today');
+ reset(); g.level=1; g.maxLevel=1; w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-10*H)); ok(g.maybeShowWelcome()===false,'no prompt for a brand new player'); g.level=12; g.maxLevel=12;
+ reset(); g.gameRunning=true; ok(g.maybeShowWelcome()===false,'no prompt while playing'); g.gameRunning=false;
+ w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-10*H)); g.touchSeen(); ok(Date.now()-parseInt(w.localStorage.getItem('tiltSphereLastSeen'))<2000,'last-seen updates');
+ w.history.pushState(null,'','/?lvl=5&t=9'); d.getElementById('askModal').style.display='none'; ok(g.checkIncomingChallenge()===true,'challenge link reports it showed a prompt'); ok(g.checkIncomingChallenge()===false,'no link -> false');
+ reset(); w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-10*H)); g.maybeShowWelcome(); g.welcomeDaily(); ok(!shown()&&d.getElementById('dailyModal').style.display==='flex','Daily button opens the daily window');
+ d.getElementById('dailyModal').style.display='none'; w.localStorage.setItem('tiltSphereLastSeen',String(Date.now()-10*H)); g.maybeShowWelcome(); g.closeWelcome(); ok(!shown(),'Not now closes it');
+ ok(errs.length===0,'no errors '+errs.join(';')); console.log(fails?'FAILED '+fails:'ALL PASS'); process.exit(0)},700);
