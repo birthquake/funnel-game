@@ -489,6 +489,7 @@
         <div style="margin-bottom:15px">
             <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="assistToggle" checked><span>Assist after repeated fails</span></label>
             <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="clipsToggle" checked><span>Record highlight clips</span></label>
+            <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="statsToggle" checked><span>Share anonymous usage stats</span></label>
         </div>
         <div style="margin-bottom:20px">
             <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="autoPauseToggle" checked><span>Auto-pause when window loses focus</span></label>
@@ -612,7 +613,7 @@ class TiltBallGame {
 
         this.achievements = JSON.parse(localStorage.getItem('tiltSphereAchievements') || '[]');
 
-        this.settings = { sound:true, haptic:true, trail:true, sensitivity:50, autoPause:true, music:true, colourblind:false, assist:true, clips:true };
+        this.settings = { sound:true, haptic:true, trail:true, sensitivity:50, autoPause:true, music:true, colourblind:false, assist:true, clips:true, stats:true };
         try {
             const s = localStorage.getItem('tiltSphereSettings');
             if (s) this.settings = { ...this.settings, ...JSON.parse(s) };
@@ -667,6 +668,7 @@ class TiltBallGame {
         this.setupEventListeners();
         this.setupAutoPause();
         this.clipInit();
+        this.statsInit();
         this.showTitle();
         if (!this.checkIncomingChallenge()) this.maybeShowWelcome();
         this.watchPresence();
@@ -878,6 +880,7 @@ class TiltBallGame {
     pickLevel(n) { if (this.practiceOn) this.startPractice(n); else this.selectLevel(n); }
     startPractice(n) {
         if (n > this.maxLevel) return;
+        this.track('mode_start', n, 'practice');
         this.practiceOn = false;
         this.closeLevelSelect();
         const prev = { running: this.gameRunning, mode: this.gameMode, level: this.level, lives: this.lives, score: this.score, combo: this.combo, endless: this.endlessLevel };
@@ -1483,6 +1486,7 @@ class TiltBallGame {
 
     // The moment play actually starts: treat the current phone angle as flat, start at rest, and give a short grace period.
     beginPlay() {
+        this.track('level_start', this.level, this.gameMode);
         this.calibrate(true);
         this.ballVelX = 0; this.ballVelY = 0;
         this.invuln = Math.max(this.invuln, 60);
@@ -2506,6 +2510,7 @@ class TiltBallGame {
         const bonus = Math.round(this.level * 100 * mult);
         this.score += bonus;
         const elapsed = this.levelTicks / 60;
+        this.track('level_complete', this.level, this.gameMode, elapsed);
         const par = Math.floor(this.baseTimeLimit() * 0.5);
         const stars = 1 + (this.levelHitCount === 0 ? 1 : 0) + (elapsed <= par ? 1 : 0);
         this.levelHitCount = 0;
@@ -2652,7 +2657,7 @@ class TiltBallGame {
         this.level=1; this.maxLevel=1; this.stars={}; this.bestTimes={}; this.seen={}; this.score=0; this.bestScore=0; this.achievements=[]; this.lives=3; this.combo=0;
         this.levelAttempts=0; this.gameRunning=false; this.levelCompleting=false;
         this.stopTimer();
-        this.settings={ sound:true,haptic:true,trail:true,sensitivity:50,autoPause:true, music:true, colourblind:false, assist:true, clips:true };
+        this.settings={ sound:true,haptic:true,trail:true,sensitivity:50,autoPause:true, music:true, colourblind:false, assist:true, clips:true, stats:true };
         document.body.classList.remove('playing'); this.startButton.style.display='block'; this.startButton.textContent='START GAME'; this.showTitle(); document.getElementById('levelsButton').style.display='';
         document.getElementById('menuButtons').style.display='none';
         document.getElementById('skipLevelHint').classList.remove('show');
@@ -2784,6 +2789,7 @@ class TiltBallGame {
         document.getElementById('colourblindToggle').checked    = this.settings.colourblind;
         document.getElementById('assistToggle').checked         = this.settings.assist;
         document.getElementById('clipsToggle').checked          = this.settings.clips !== false;
+        document.getElementById('statsToggle').checked          = this.settings.stats !== false;
         const sl = document.getElementById('sensitivitySlider');
         sl.oninput = () => document.getElementById('sensitivityValue').textContent = sl.value;
         document.getElementById('settingsModal').style.display = 'flex';
@@ -2849,6 +2855,7 @@ class TiltBallGame {
         if (this.gameMode === 'rush') { this.triggerGameOver("Time's up"); return; }
         this.combo = 0; this.levelHitCount = 0;
         const fk = this.modeLevelKey(); this.failCounts[fk] = (this.failCounts[fk] || 0) + 1;
+        this.track('time_up', this.level, this.gameMode);
         this.maybeTip();
         this.ballX = 165; this.ballY = 165; this.ballVelX = 0; this.ballVelY = 0; this.invuln = 30;
         this.scorePopups.push({ x: 175, y: 120, text: 'TIME UP - TRY AGAIN', life: 70, maxLife: 70, color: '#f6ad55' });
@@ -2882,6 +2889,7 @@ class TiltBallGame {
         this.combo = 0;
         const fk = this.modeLevelKey(); this.failCounts[fk] = (this.failCounts[fk] || 0) + 1;
         this.renderHearts();
+        this.track('level_fail', this.level, this.gameMode, this.lives);
         if (this.lives > 0) this.maybeTip();
         if (this.settings.haptic && navigator.vibrate) navigator.vibrate([200,100,200,100,400]);
         this.spawnParticles(this.ballX+10, this.ballY+10, '#f56565', 20);
@@ -2895,6 +2903,8 @@ class TiltBallGame {
     }
 
     triggerGameOver(reason) {
+        this.track('game_over', this.level, this.gameMode, this.gameMode === 'rush' ? this.rushCleared : this.score);
+        this.flushStats();
         this.clipFinish();
         this.gameRunning = false; this.levelCompleting = false;
         this.stopTimer(); this.gameOverActive = true;
@@ -3069,6 +3079,7 @@ class TiltBallGame {
     }
 
     startDailyChallenge() {
+        this.track('mode_start', 0, 'daily');
         this.dailyDate  = this.getDailyDateString();
         this.dailySeed  = this.getDailySeed(this.dailyDate);
         const saved     = JSON.parse(localStorage.getItem('tiltSphereDailyScores') || '{}');
@@ -3187,6 +3198,7 @@ class TiltBallGame {
     }
 
     shareDaily() {
+        this.track('share', 0, 'daily');
         const best = this.getDailyBest();
         if (!best) { this.showNotification('Nothing to share yet', 'Clear a level in today\'s Daily Challenge first', 2500); return; }
         const streak = this.getStreak();
@@ -3197,6 +3209,7 @@ class TiltBallGame {
     }
 
     shareChallenge() {
+        this.track('share', 0, 'challenge');
         let lvl = this.lastClearedLevel;
         if (!lvl || this.bestTimes[lvl] === undefined) {
             const keys = Object.keys(this.bestTimes).map(Number).filter(n => n > 0);
@@ -3336,6 +3349,7 @@ class TiltBallGame {
     }
     async showBoard() {
         if (!this.lbEnabled()) return;
+        this.track('board_open', 0, 'daily');
         document.getElementById('boardNick').style.display = this.lbNick() ? 'none' : 'block';
         document.getElementById('boardModal').style.display = 'flex';
         this.setBoardTab('day');
@@ -3408,6 +3422,7 @@ class TiltBallGame {
     }
 
     startEndlessMode() {
+        this.track('mode_start', 0, 'endless');
         if (!this.gameRunning) return;
         this.gameMode = 'endless'; this.endlessLevel = 1; this.level = 1; this.score = 0; this.lives = 3; this.combo = 0; this.failCounts = {}; this._rng = null;
         this.setupLevel(); this.updateUI();
@@ -3428,6 +3443,7 @@ class TiltBallGame {
     }
 
     startRush() {
+        this.track('mode_start', 0, 'rush');
         this.gameMode = 'rush'; this.level = 1; this.score = 0; this.combo = 0; this.lives = 3; this.failCounts = {}; this._rng = null;
         this.rushCleared = 0; this.timeLimit = 45; this.timeLeft = 30; this.shieldActive = false;
         this.setupLevel(); this.updateUI();
@@ -3458,6 +3474,39 @@ class TiltBallGame {
         const n = this.rushCleared; if (n < 1) return;
         const key = `r|${n}|${this.rushBest}`;
         this.shareWithCard(`I cleared ${n} ${n === 1 ? 'level' : 'levels'} in a 30 second TiltSphere Rush. Can you beat it?`, SITE_URL, this._rushCard && this._rushCard.key === key ? this._rushCard : null);
+    }
+
+    // ---- Anonymous usage stats ---------------------------------------------
+    // Sends only event names, level numbers and a random ID that is separate from the leaderboard ID. No nickname, no personal data.
+    statsOn() { return !!(this.lbEnabled() && this.settings.stats !== false && navigator.doNotTrack !== '1'); }
+    statsId() {
+        try { let id = localStorage.getItem('tiltSphereAid'); if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : 'a' + Date.now() + Math.random().toString(16).slice(2)); localStorage.setItem('tiltSphereAid', id); } return id; }
+        catch(e) { return ''; }
+    }
+    track(name, level, mode, value) {
+        if (!this.statsOn()) return;
+        this._evq = this._evq || [];
+        if (this._evq.length < 80) this._evq.push({ n: name, l: Math.max(0, Math.min(999, level | 0)), m: mode || '', v: Math.max(-99999, Math.min(9999999, Math.round(value || 0))) });
+        if (this._evq.length >= 15) this.flushStats();
+    }
+    flushStats() {
+        if (!this._evq || !this._evq.length || !this.statsOn()) { this._evq = []; return; }
+        const id = this.statsId(); if (!id) { this._evq = []; return; }
+        const batch = this._evq.splice(0, 50);
+        try {
+            fetch(LB_URL + '/rest/v1/rpc/log_events', { method: 'POST', keepalive: true, headers: this.lbHeaders(), body: JSON.stringify({ p_aid: id, p_ver: APP_VER, p_events: batch }) }).catch(() => {});
+        } catch(e) {}
+    }
+    statsInit() {
+        this._evq = [];
+        let first = 0;
+        try { first = parseInt(localStorage.getItem('tiltSphereFirstOpen') || '0', 10); if (!first) { first = Date.now(); localStorage.setItem('tiltSphereFirstOpen', String(first)); this._firstEver = true; } } catch(e) {}
+        this.track(this._firstEver ? 'first_open' : 'session_start', 0, '', Math.floor((Date.now() - first) / 864e5));
+        setInterval(() => this.flushStats(), 20000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) { if (this.gameRunning && !this.gameOverActive) this.track('background', this.level, this.gameMode, this.levelIntroActive ? 1 : 0); this.flushStats(); }
+        });
+        window.addEventListener('pagehide', () => this.flushStats());
     }
 
     // ---- Highlight clips -------------------------------------------------
@@ -3519,6 +3568,7 @@ class TiltBallGame {
     }
     async shareClip() {
         const c = this._clip; if (!c) return;
+        this.track('share', 0, 'clip');
         const ext = c.blob.type.includes('mp4') ? 'mp4' : 'webm';
         const text = this.gameMode === 'rush' ? 'My TiltSphere Rush run. Can you do better?' : `My TiltSphere run (level ${this.level}). Can you do better?`;
         try {
@@ -3599,6 +3649,7 @@ class TiltBallGame {
         const unlocked = this.skinUnlocked(skin);
         if (!unlocked) { this.showNotification(ic('lock') + ' Locked', skin.streak ? `Play the Daily Challenge ${skin.streak} days in a row to unlock the ${skin.name} ball` : `Beat level ${skin.need} to unlock the ${skin.name} ball`, 2800); return; }
         this.activeSkin = id;
+        this.track('skin_equip', 0, '', id);
         try { localStorage.setItem('tiltSphereSkin', id.toString()); } catch(e) {}
         this.showSkinPicker();
     }
@@ -3615,6 +3666,8 @@ class TiltBallGame {
         this.settings.colourblind = document.getElementById('colourblindToggle').checked;
         this.settings.assist      = document.getElementById('assistToggle').checked;
         this.settings.clips       = document.getElementById('clipsToggle').checked;
+        this.settings.stats       = document.getElementById('statsToggle').checked;
+        if (!this.settings.stats) this._evq = [];
         try {
             localStorage.setItem('tiltSphereSettings', JSON.stringify(this.settings));
             this.closeSettings();
@@ -3626,6 +3679,7 @@ class TiltBallGame {
 
 const SITE_URL = 'https://funnel-game.vercel.app/';
 // Daily leaderboard (Supabase). Leave both blank and the leaderboard stays hidden.
+const APP_VER = '1';
 const LB_URL = 'https://vncyothvhobutetklvxc.supabase.co';
 const LB_KEY = 'sb_publishable_BZbY5dcnsdYCpOYZ_Piyig_E4SB_J0S';
 let game;
