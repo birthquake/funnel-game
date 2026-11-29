@@ -3105,7 +3105,11 @@ class TiltBallGame {
 
     // ---- Daily leaderboard ----------------------------------------------
     lbEnabled() { return !!(LB_URL && LB_KEY && window.fetch); }
-    lbHeaders() { return { apikey: LB_KEY, Authorization: 'Bearer ' + LB_KEY, 'Content-Type': 'application/json' }; }
+    lbHeaders() {
+        const h = { apikey: LB_KEY, 'Content-Type': 'application/json' };
+        if (!LB_KEY.startsWith('sb_')) h.Authorization = 'Bearer ' + LB_KEY;   // new publishable keys are not JWTs, so they go in apikey only
+        return h;
+    }
     lbId() {
         try {
             let id = localStorage.getItem('tiltSphereId');
@@ -3390,8 +3394,8 @@ class TiltBallGame {
 
 const SITE_URL = 'https://funnel-game.vercel.app/';
 // Daily leaderboard (Supabase). Leave both blank and the leaderboard stays hidden.
-const LB_URL = '';
-const LB_KEY = '';
+const LB_URL = 'https://vncyothvhobutetklvxc.supabase.co';
+const LB_KEY = 'sb_publishable_BZbY5dcnsdYCpOYZ_Piyig_E4SB_J0S';
 let game;
 document.addEventListener('DOMContentLoaded', () => {
     try {
