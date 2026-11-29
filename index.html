@@ -392,6 +392,7 @@
             <button onclick="game.showLeaderboard()" style="background:#ffd700;color:#000;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;font-weight:bold">Scores</button>
         </div>
         <button id="gameOverClip" onclick="game.shareClip()" style="display:none;margin:12px auto 0;background:transparent;color:#63b3ed;border:1px solid #63b3ed;padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:bold;align-items:center;gap:6px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-share"/></svg> Share clip</button>
+        <button id="gameOverBoard" onclick="game.showBoard()" style="display:none;margin:12px auto 0;background:transparent;color:#ffd700;border:1px solid #ffd700;padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:bold;align-items:center;gap:6px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trophy"/></svg> Leaderboard</button>
         <button id="gameOverShare" onclick="game.shareResult()" style="display:none;margin:12px auto 0;background:transparent;color:#68d391;border:1px solid #68d391;padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:bold;align-items:center;gap:6px"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-share"/></svg> Share result</button>
     </div>
 </div>
@@ -422,6 +423,19 @@
     </div>
 </div>
 
+<div id="boardModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:210;align-items:center;justify-content:center">
+    <div style="background:#1a202c;border:2px solid #63b3ed;border-radius:14px;padding:18px;width:min(340px,92vw);color:#fff;text-align:center;max-height:86vh;overflow:auto">
+        <h2 style="margin-bottom:2px;color:#63b3ed">Daily Leaderboard</h2>
+        <div id="boardDay" style="font-size:12px;opacity:.7;margin-bottom:10px"></div>
+        <div id="boardNick" style="display:none;margin-bottom:12px">
+            <div style="font-size:13px;margin-bottom:6px">Pick a nickname to join the board</div>
+            <input id="nickInput" maxlength="12" autocomplete="off" placeholder="Nickname" style="padding:9px;border-radius:8px;border:1px solid #4a5568;background:#0f1424;color:#fff;font-size:15px;width:150px;text-align:center">
+            <button onclick="game.saveNick()" style="margin-left:6px;background:#63b3ed;color:#0b1020;border:0;padding:9px 14px;border-radius:8px;font-weight:bold;cursor:pointer">Join</button>
+        </div>
+        <div id="boardList" style="text-align:left;font-size:14px"></div>
+        <button onclick="game.closeBoard()" style="margin-top:14px;background:#ffd700;color:#000;border:0;padding:10px 24px;border-radius:8px;font-weight:bold;cursor:pointer">Close</button>
+    </div>
+</div>
 <div id="askModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:300;align-items:center;justify-content:center">
     <div style="background:linear-gradient(135deg,#1a202c,#2d3748);border:2px solid #63b3ed;border-radius:15px;padding:22px;width:90%;max-width:300px;color:#fff;text-align:center">
         <h3 id="askTitle" style="color:#63b3ed;margin-bottom:10px"></h3>
@@ -2764,6 +2778,7 @@ class TiltBallGame {
         document.getElementById('gameOverShare').style.display = ((this.gameMode === 'daily' && this.getDailyBest()) || (rush && this.rushCleared > 0)) ? 'inline-flex' : 'none';
         if (this.gameMode === 'daily') this.prepareDailyCard();
         document.getElementById('gameOverClip').style.display = 'none';
+        document.getElementById('gameOverBoard').style.display = (this.gameMode === 'daily' && this.lbEnabled()) ? 'inline-flex' : 'none';
         document.getElementById('gameOverModal').style.display = 'flex';
         if (this.settings.haptic && navigator.vibrate) navigator.vibrate([400,100,400]);
     }
@@ -3088,6 +3103,58 @@ class TiltBallGame {
         this.level = c.prevLevel;
     }
 
+    // ---- Daily leaderboard ----------------------------------------------
+    lbEnabled() { return !!(LB_URL && LB_KEY && window.fetch); }
+    lbHeaders() { return { apikey: LB_KEY, Authorization: 'Bearer ' + LB_KEY, 'Content-Type': 'application/json' }; }
+    lbId() {
+        try {
+            let id = localStorage.getItem('tiltSphereId');
+            if (!id) { id = (crypto.randomUUID ? crypto.randomUUID() : 'p' + Date.now() + Math.random().toString(16).slice(2)); localStorage.setItem('tiltSphereId', id); }
+            return id;
+        } catch(e) { return 'anon'; }
+    }
+    lbNick() { try { return localStorage.getItem('tiltSphereNick') || ''; } catch(e) { return ''; } }
+    lbClean(n) { return String(n || '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 12); }
+    async lbSubmit() {
+        if (!this.lbEnabled()) return;
+        const nick = this.lbNick(), best = this.getDailyBest();
+        if (!nick || !best) return;
+        try {
+            await fetch(LB_URL + '/rest/v1/rpc/submit_daily', { method: 'POST', headers: this.lbHeaders(),
+                body: JSON.stringify({ p_day: this.getDailyDateString(), p_player: this.lbId(), p_nick: nick, p_score: best.score, p_level: best.level }) });
+        } catch(e) {}
+    }
+    async lbFetch() {
+        const day = this.getDailyDateString();
+        const r = await fetch(`${LB_URL}/rest/v1/daily_scores?day=eq.${day}&select=player_id,nickname,score,level&order=score.desc&limit=10`, { headers: this.lbHeaders() });
+        if (!r.ok) throw new Error('bad');
+        return r.json();
+    }
+    async showBoard() {
+        if (!this.lbEnabled()) return;
+        document.getElementById('boardDay').textContent = this.getDailyDateString() + '  same layout for everyone';
+        document.getElementById('boardNick').style.display = this.lbNick() ? 'none' : 'block';
+        document.getElementById('boardModal').style.display = 'flex';
+        this.lbRender(null);
+        try { this.lbRender(await this.lbFetch()); } catch(e) { this.lbRender('error'); }
+    }
+    lbRender(rows) {
+        const el = document.getElementById('boardList'), me = this.lbId();
+        const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        if (rows === null) { el.innerHTML = '<div style="text-align:center;opacity:.7">Loading...</div>'; return; }
+        if (rows === 'error') { el.innerHTML = '<div style="text-align:center;opacity:.7">Could not load the board. Check your connection.</div>'; return; }
+        if (!rows.length) { el.innerHTML = '<div style="text-align:center;opacity:.7">No scores yet today. Be the first!</div>'; return; }
+        el.innerHTML = rows.map((r, i) => `<div style="display:flex;gap:8px;padding:6px 8px;border-radius:8px;${r.player_id === me ? 'background:rgba(99,179,237,.18);' : ''}"><span style="width:22px;opacity:.7">${i + 1}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nickname)}</span><span style="color:#ffd700;font-weight:bold">${r.score}</span><span style="opacity:.6;width:44px;text-align:right">L${r.level}</span></div>`).join('');
+    }
+    saveNick() {
+        const n = this.lbClean(document.getElementById('nickInput').value);
+        if (n.length < 2) { document.getElementById('nickInput').style.borderColor = '#fc8181'; return; }
+        try { localStorage.setItem('tiltSphereNick', n); } catch(e) {}
+        document.getElementById('boardNick').style.display = 'none';
+        this.lbSubmit().then(() => this.lbFetch().then(r => this.lbRender(r)).catch(() => {}));
+    }
+    closeBoard() { document.getElementById('boardModal').style.display = 'none'; }
+
     saveDailyScore() {
         this.bumpStreak();
         try {
@@ -3096,6 +3163,7 @@ class TiltBallGame {
             if (!prev || this.score > prev.score) {
                 saved[this.dailyDate] = { score: this.score, level: this.level };
                 localStorage.setItem('tiltSphereDailyScores', JSON.stringify(saved));
+                this.lbSubmit();
             }
         } catch(e) {}
     }
@@ -3321,6 +3389,9 @@ class TiltBallGame {
 }
 
 const SITE_URL = 'https://funnel-game.vercel.app/';
+// Daily leaderboard (Supabase). Leave both blank and the leaderboard stays hidden.
+const LB_URL = '';
+const LB_KEY = '';
 let game;
 document.addEventListener('DOMContentLoaded', () => {
     try {

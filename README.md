@@ -35,3 +35,4 @@ Sensitivity, sound, haptics, ball trail, music, auto-pause, assist, and a high-c
 ## Development
 
 Everything lives in `index.html` (one `TiltBallGame` class). Progress is saved in the browser's `localStorage`. When you change `index.html`, bump the `CACHE` name in `sw.js` so installed copies pick up the update.
+- **Daily leaderboard:** optional online top 10 for each Daily Challenge. It stays hidden until a Supabase project is connected (run `supabase-setup.sql`, then fill in `LB_URL` and `LB_KEY` near the bottom of `index.html`).
