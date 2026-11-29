@@ -436,6 +436,21 @@
     </div>
 </div>
 
+<div id="cloudModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:220;align-items:center;justify-content:center">
+    <div style="background:#1a1a2e;color:#fff;border-radius:12px;padding:20px;width:min(340px,90vw);text-align:center;font-family:inherit">
+        <h3 style="margin:0 0 10px">Back up your progress</h3>
+        <div style="font-size:13px;opacity:.8;margin-bottom:10px">Your transfer code lets you move your levels, stars and skins to a new phone. Keep it private, like a password.</div>
+        <div id="cloudCode" style="font-size:24px;letter-spacing:2px;font-weight:bold;margin:8px 0;min-height:30px"></div>
+        <div id="cloudWhen" style="font-size:12px;opacity:.7;margin-bottom:8px"></div>
+        <button id="cloudBackupBtn" onclick="game.cloudBackup(true)" style="background:#68d391;color:#000;border:0;padding:9px 18px;border-radius:8px;font-weight:bold;cursor:pointer">Back up now</button>
+        <hr style="border:0;border-top:1px solid #333;margin:16px 0">
+        <div style="font-size:13px;margin-bottom:6px">On a new phone? Enter your code:</div>
+        <input id="cloudInput" maxlength="12" autocomplete="off" autocapitalize="characters" placeholder="XXXXX-XXXXX" style="width:80%;padding:8px;border-radius:6px;border:1px solid #555;background:#0f0f1e;color:#fff;text-align:center;font-size:16px;letter-spacing:1px">
+        <div><button onclick="game.cloudRestore()" style="margin-top:8px;background:#ffd700;color:#000;border:0;padding:9px 18px;border-radius:8px;font-weight:bold;cursor:pointer">Restore</button></div>
+        <div id="cloudMsg" style="font-size:13px;min-height:18px;margin-top:10px"></div>
+        <button onclick="game.closeCloud()" style="margin-top:8px;background:#444;color:#fff;border:0;padding:8px 20px;border-radius:8px;cursor:pointer">Close</button>
+    </div>
+</div>
 <div id="boardModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:210;align-items:center;justify-content:center">
     <div style="background:#1a202c;border:2px solid #63b3ed;border-radius:14px;padding:18px;width:min(340px,92vw);color:#fff;text-align:center;max-height:86vh;overflow:auto">
         <h2 style="margin-bottom:2px;color:#63b3ed">Daily Leaderboard</h2>
@@ -494,6 +509,7 @@
         <div style="margin-bottom:20px">
             <label style="display:flex;align-items:center;gap:10px"><input type="checkbox" id="autoPauseToggle" checked><span>Auto-pause when window loses focus</span></label>
         </div>
+        <div style="margin-bottom:14px"><button onclick="game.closeSettings();game.openCloud()" style="background:#2b6cb0;color:#fff;border:0;padding:8px 14px;border-radius:6px;cursor:pointer">Back up / restore progress</button></div>
         <div style="margin-bottom:14px;font-size:12px;opacity:.7"><a href="privacy.html" target="_blank" rel="noopener" style="color:#9fd0f5">Privacy and data</a></div>
         <div style="display:flex;gap:10px;justify-content:center">
             <button onclick="game.saveSettings()" style="background:#68d391;color:#000;border:none;padding:8px 16px;border-radius:5px;cursor:pointer">Save</button>
@@ -2544,6 +2560,7 @@ class TiltBallGame {
         if (this.levelCompleting) return;
         if (this.gameMode === 'practice') { this.practiceComplete(); return; }
         this.levelCompleting = true;
+        this.cloudAuto();
         this.stopTimer();
 
         const cfg = this.getCurrentConfig();
@@ -2954,6 +2971,7 @@ class TiltBallGame {
     }
 
     triggerGameOver(reason) {
+        this.cloudAuto();
         this.track('game_over', this.level, this.gameMode, this.gameMode === 'rush' ? this.rushCleared : this.score);
         this.flushStats();
         this.clipFinish();
@@ -3447,6 +3465,61 @@ class TiltBallGame {
         document.getElementById('boardNick').style.display = 'none';
         this.lbSubmit().then(() => this.lbFetch().then(r => this.lbRender(r)).catch(() => {}));
     }
+    // ---- Cloud save (transfer code) ----
+    cloudKeys() { const k = []; try { for (let i = 0; i < localStorage.length; i++) { const n = localStorage.key(i); if (n && n.indexOf('tiltSphere') === 0 && !/^tiltSphere(Aid|LastSeen|FirstOpen|Cloud|CloudAt|Reported)$/.test(n)) k.push(n); } } catch(e) {} return k; }
+    cloudCode() { try { return localStorage.getItem('tiltSphereCloud') || ''; } catch(e) { return ''; } }
+    cloudMake() {
+        const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', b = new Uint8Array(10); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(b) : b.forEach((_, i) => b[i] = Math.floor(Math.random() * 256));
+        let c = ''; for (let i = 0; i < 10; i++) c += A[b[i] % A.length];
+        try { localStorage.setItem('tiltSphereCloud', c); } catch(e) {} return c;
+    }
+    cloudFmt(c) { return c ? c.slice(0, 5) + '-' + c.slice(5) : ''; }
+    cloudNorm(t) { return String(t || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0'); }
+    cloudMsg(t, bad) { const m = document.getElementById('cloudMsg'); if (m) { m.textContent = t; m.style.color = bad ? '#fc8181' : '#9ae6b4'; } }
+    openCloud() { this.cloudRender(); this.cloudMsg(''); document.getElementById('cloudInput').value = ''; document.getElementById('cloudModal').style.display = 'flex'; }
+    closeCloud() { document.getElementById('cloudModal').style.display = 'none'; }
+    cloudRender() {
+        const c = this.cloudCode(), at = parseInt((function(){ try { return localStorage.getItem('tiltSphereCloudAt'); } catch(e) { return 0; } })() || '0', 10);
+        document.getElementById('cloudCode').textContent = c ? this.cloudFmt(c) : 'No code yet';
+        document.getElementById('cloudWhen').textContent = at ? 'Last backup: ' + new Date(at).toLocaleString() : '';
+        document.getElementById('cloudBackupBtn').textContent = c ? 'Back up now' : 'Create code and back up';
+    }
+    async cloudBackup(manual) {
+        if (!this.lbEnabled()) { if (manual) this.cloudMsg('Backup is not available right now.', true); return false; }
+        const code = this.cloudCode() || (manual ? this.cloudMake() : '');
+        if (!code) return false;
+        const data = {}; this.cloudKeys().forEach(k => { try { data[k] = localStorage.getItem(k); } catch(e) {} });
+        if (manual) this.cloudMsg('Backing up...');
+        try {
+            const r = await fetch(LB_URL + '/rest/v1/rpc/save_progress', { method: 'POST', headers: this.lbHeaders(), body: JSON.stringify({ p_code: code, p_data: data }) });
+            const j = await r.json();
+            if (j && j.ok) { try { localStorage.setItem('tiltSphereCloudAt', String(Date.now())); } catch(e) {} if (manual) { this.cloudRender(); this.cloudMsg('Backed up. Write your code down!'); } this.track && this.track('cloud_backup'); return true; }
+            if (manual) this.cloudMsg(j && j.error === 'slow_down' ? 'Too many backups, try again later.' : 'Backup failed. Try again.', true);
+        } catch(e) { if (manual) this.cloudMsg('No connection. Try again.', true); }
+        return false;
+    }
+    cloudAuto() {
+        if (!this.cloudCode()) return;
+        let at = 0; try { at = parseInt(localStorage.getItem('tiltSphereCloudAt') || '0', 10) || 0; } catch(e) {}
+        if (Date.now() - at > 10 * 60 * 1000 && !this._cloudBusy) { this._cloudBusy = true; this.cloudBackup(false).finally(() => { this._cloudBusy = false; }); }
+    }
+    async cloudRestore() {
+        const code = this.cloudNorm(document.getElementById('cloudInput').value);
+        if (code.length !== 10) { this.cloudMsg('Codes have 10 letters and numbers.', true); return; }
+        if (!this.lbEnabled()) { this.cloudMsg('Restore is not available right now.', true); return; }
+        this.cloudMsg('Looking...');
+        try {
+            const r = await fetch(LB_URL + '/rest/v1/rpc/load_progress', { method: 'POST', headers: this.lbHeaders(), body: JSON.stringify({ p_code: code }) });
+            const j = await r.json();
+            if (!j || !j.ok) { this.cloudMsg(j && j.error === 'slow_down' ? 'Too many tries. Wait a few minutes.' : j && j.error === 'not_found' ? 'No backup found for that code.' : 'Could not restore.', true); return; }
+            if (!confirm('This replaces the progress on this device with the backup from ' + new Date(j.updated_at).toLocaleDateString() + '. Continue?')) { this.cloudMsg(''); return; }
+            this.cloudKeys().forEach(k => { try { localStorage.removeItem(k); } catch(e) {} });
+            Object.keys(j.data || {}).forEach(k => { if (k.indexOf('tiltSphere') === 0 && typeof j.data[k] === 'string') { try { localStorage.setItem(k, j.data[k]); } catch(e) {} } });
+            try { localStorage.setItem('tiltSphereCloud', code); localStorage.setItem('tiltSphereCloudAt', String(Date.now())); } catch(e) {}
+            this.cloudMsg('Restored! Reloading...'); setTimeout(() => location.reload(), 700);
+        } catch(e) { this.cloudMsg('No connection. Try again.', true); }
+    }
+
     closeBoard() { document.getElementById('boardModal').style.display = 'none'; }
 
     saveDailyScore() {
