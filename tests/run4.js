@@ -11,7 +11,7 @@ setTimeout(()=>{ const g=w.eval('game'), d=w.document;
  ok(d.getElementById('livesHearts').innerHTML.includes('<use'),'hearts are drawn icons');
  // mines
  g.gameMode='normal'; const cnt=L=>{g.level=L;g.setupLevel();return g.obstacles.filter(o=>o.type==='mine').length};
- ok(cnt(3)===0&&cnt(5)===0,'no mines before level 6'); ok(cnt(6)===1,'1 mine at level 6'); ok(cnt(30)===3,'3 mines at level 30 ('+cnt(30)+')'); ok(cnt(120)===6,'mines cap at 6');
+ ok(cnt(3)===0&&cnt(5)===0,'no mines before level 6'); ok(cnt(6)===1,'1 mine at level 6'); ok(cnt(31)===3,'3 mines at level 31 ('+cnt(31)+')'); ok(cnt(121)===6,'mines cap at 6'); ok(cnt(30)===2,'a breather level has half the mines');
  g.startGame(); g.levelIntroActive=false; g.tutorialActive=false; g.gamePaused=false;
  g.level=8; g.setupLevel(); g.levelIntroActive=false; g.lives=3; g.invuln=0; g.obstacles=[{x:165,y:165,w:24,h:24,isMoving:false,dir:'x',type:'mine',speed:0,range:0,startX:165,startY:165,phase:0,spinAngle:0,spinSpeed:0,laserAngle:0,laserLength:0,laserSweepSpeed:0}];
  g.ballX=170;g.ballY=170; g.update(); ok(g.lives===2,'touching a mine costs a life'); ok(g.levelHitCount>=1,'mine hit breaks the no-hit star');

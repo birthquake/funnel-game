@@ -1110,10 +1110,17 @@ class TiltBallGame {
         const driftAmp = ['grandmaster','ultimate'].includes(cfg.difficulty) ? 40 : (cfg.difficulty === 'master' ? 25 : 0);
         this._driftAmp = driftAmp;
         const lvlN = this.gameMode === 'endless' ? this.endlessLevel + 5 : this.level;
-        const mineCount = lvlN < 6 ? 0 : Math.min(1 + Math.floor((lvlN - 6) / 12), 6);
-        for (let i = 0; i < mineCount; i++) this.spawnObstacle(false, cfg, true);   // mines first so a crowded board never drops them
-        for (let i = 0; i < cfg.obstacles;       i++) this.spawnObstacle(false, cfg);
-        for (let i = 0; i < cfg.movingObstacles; i++) this.spawnObstacle(true,  cfg);
+        this.planRoute(fs, lvlN);
+        const plan = this.hazardPlan(cfg, lvlN);
+        this._heat = plan.heat; this._plan = plan;
+        // Mines first so a crowded board never drops them, then still and moving hazards mixed together until the budget is spent.
+        let spent = 0;
+        const place = (moving, mine) => { const o = this.spawnObstacle(moving, cfg, mine); if (o) spent += this.hazardCost(o); return !!o; };
+        for (let i = 0; i < plan.mines; i++) place(false, true);
+        const queue = [], total = plan.S + plan.M;
+        for (let i = 0, ms = 0; i < total; i++) { const wantMoving = plan.M > 0 && ms < Math.round((i + 1) * plan.M / total); queue.push(wantMoving); if (wantMoving) ms++; }
+        for (const moving of queue) { if (spent >= plan.budget) break; place(moving, false); }
+        this._heat = 0;
         if (cfg.specialMechanic === 'maze') this.addMazeWalls(fs);
         this._bounceMul = cfg.specialMechanic === 'bouncy' ? 1.4 : 1;
         this.powerups = []; this.freezeTicks = 0; this.slowTicks = 0; this.timerFreeze = 0; this.invuln = 0; this.mvScale = 1;
@@ -1143,6 +1150,48 @@ class TiltBallGame {
             this.tutorialActive   = true;
             this.tutorialProgress = 0;
         }
+    }
+
+    isBreather() { return this.gameMode === 'normal' && this.level >= 10 && this.level % 5 === 0 && this.level % 25 !== 0; }
+
+    // What a level asks for, and how much it can hold. Past that, levels get meaner (lasers, spinners, speed), not more crowded.
+    hazardPlan(cfg, lvlN) {
+        let mines = lvlN < 6 ? 0 : Math.min(1 + Math.floor((lvlN - 6) / 12), 6), S = cfg.obstacles, M = cfg.movingObstacles;
+        const breather = this.isBreather();
+        if (breather) { S = Math.round(S * 0.6); M = Math.round(M * 0.5); mines = Math.ceil(mines * 0.5); }
+        const requested = mines * 2 + S + M * 1.6, CAP = breather ? 21 : 30;
+        return { mines, S, M, breather, requested, heat: Math.max(0, Math.min(1, (requested - CAP) / 45)) * (breather ? 0.5 : 1), budget: requested > CAP ? CAP : Infinity };
+    }
+    hazardCost(o) {
+        const base = o.type === 'laser' ? 3 : o.type === 'spinner' ? 2.5 : o.type === 'mine' ? 2 : o.type === 'circle' ? 1.2 : 1;
+        return o.isMoving ? base * (o.dir === 'orbit' ? 2 : 1.6) : base;
+    }
+
+    // The route the ball is meant to take: start spot to funnel, sometimes with a bend. Still hazards never sit on it.
+    planRoute(fs, lvlN) {
+        const fcx = this.funnelX + fs / 2, fcy = this.funnelY + fs / 2, lv = Math.min(250, lvlN || 1);
+        const half = Math.max(24, 40 - lv * 0.07);          // the corridor gets narrower as levels go up
+        let pts = [[165, 165], [fcx, fcy]];
+        if (this.rand() < 0.5 + Math.min(0.4, lv / 250)) {
+            const dx = fcx - 165, dy = fcy - 165, len = Math.hypot(dx, dy) || 1, off = (this.rand() < 0.5 ? -1 : 1) * (35 + this.rand() * 55);
+            const wx = Math.max(45, Math.min(this.W - 45, (165 + fcx) / 2 - dy / len * off)), wy = Math.max(45, Math.min(this.H - 45, (165 + fcy) / 2 + dx / len * off));
+            pts = [[165, 165], [wx, wy], [fcx, fcy]];
+        }
+        const samples = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+            const [ax, ay] = pts[i], [bx, by] = pts[i + 1], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 6));
+            for (let k = 0; k <= n; k++) samples.push([ax + (bx - ax) * k / n, ay + (by - ay) * k / n]);
+        }
+        this._route = { pts, half, samples };
+    }
+    // Distance from a point to a hazard's solid edge (a plain block is measured to its real edges).
+    hazardEdgeDist(o, px, py) {
+        if (o.type === 'rect') { const nx = Math.max(o.x, Math.min(px, o.x + o.w)), ny = Math.max(o.y, Math.min(py, o.y + o.h)); return Math.hypot(px - nx, py - ny); }
+        return Math.hypot(px - (o.x + o.w / 2), py - (o.y + o.h / 2)) - this.hazardReach(o);
+    }
+    routeClearOf(o) {
+        const r = this._route; if (!r) return true;
+        return r.samples.every(([px, py]) => this.hazardEdgeDist(o, px, py) >= r.half);
     }
 
     // How far a hazard can reach from its centre, and every spot its centre can ever be (its whole path).
@@ -1186,7 +1235,8 @@ class TiltBallGame {
         if (asMine) isMoving = false;
 
         const dirs      = ['x','y','diag'];
-        const speedMul  = ['chaos','chaos_mode','ultimate','ultimate_precision'].includes(mech) ? 1.4 : 1;
+        const heat      = this._heat || 0;
+        const speedMul  = (['chaos','chaos_mode','ultimate','ultimate_precision'].includes(mech) ? 1.4 : 1) * (1 + 0.35 * heat);
         const dir       = (mech === 'spiral' && isMoving) ? 'orbit' : dirs[Math.floor(this.rand()*3)];
         const speed     = (0.3 + this.rand() * 0.5) * speedMul;
         const range     = 40  + this.rand() * 60;
@@ -1194,8 +1244,8 @@ class TiltBallGame {
 
         const lvl = this.level;
         let type = 'rect';
-        if (lvl >= 40 && this.rand() < 0.2)      type = 'laser';
-        else if (lvl >= 20 && this.rand() < 0.25) type = 'spinner';
+        if (lvl >= 40 && this.rand() < 0.2 + 0.25 * heat)      type = 'laser';
+        else if (lvl >= 20 && this.rand() < 0.25 + 0.2 * heat) type = 'spinner';
         else if (lvl >= 10 && this.rand() < 0.3)  type = 'circle';
 
         if (mech === 'rotating' && type === 'rect' && this.rand() < 0.5) type = 'spinner';
@@ -1223,13 +1273,12 @@ class TiltBallGame {
         let placed = false;
         for (let a = 0; a < 320 && !placed; a++) {
             let x, y;
-            if (a < 80) {
-                const pp  = this.rand();
-                const pv  = (this.rand()-.5) * 120;
-                const pa  = Math.atan2(fcy-165, fcx-165);
-                const perp = pa + Math.PI/2;
-                x = (165 + (fcx-165)*pp + Math.cos(perp)*pv);
-                y = (165 + (fcy-165)*pp + Math.sin(perp)*pv);
+            if (a < 100 && this._route) {
+                // hug the edges of the route, so hazards flank the way through instead of sitting anywhere
+                const sm = this._route.samples, [px, py] = sm[Math.floor(this.rand() * sm.length)];
+                const ang = this.rand() * Math.PI * 2, off = this._route.half + reach + 4 + this.rand() * 40;
+                x = px + Math.cos(ang) * off - size / 2;
+                y = py + Math.sin(ang) * off - size / 2;
             } else {
                 x = 20 + this.rand() * (this.W - 40 - size);
                 y = 20 + this.rand() * (this.H - 40 - size);
@@ -1239,6 +1288,7 @@ class TiltBallGame {
             o.x = o.startX = x; o.y = o.startY = y;
             if (isMoving && dir !== 'orbit') o.range = range * Math.max(0.35, 1 - a / 220);   // a crowded board gets shorter paths, not fewer hazards
             if (!this.hazardClear(o, fcx, fcy, fr)) continue;
+            if (!o.isMoving && !this.routeClearOf(o)) continue;   // never block the route with a still hazard
             const cx = x + size/2, cy = y + size/2;
             const tooClose = this.obstacles.some(q => !q.isMoving && !isMoving &&
                 Math.hypot(cx - (q.x + q.w/2), cy - (q.y + q.h/2)) < (q.type === 'rect' || q.type === 'circle' ? q.w / 2 * 1.15 : this.hazardReach(q)) + (o.type === 'rect' || o.type === 'circle' ? o.w / 2 * 1.15 : reach) + 8);
@@ -1262,7 +1312,7 @@ class TiltBallGame {
                 const clearBall   = x > 165 + 40 || x + w < 165 - 20 || y > 165 + 40 || y + h < 165 - 20;
                 const clearFunnel = x > fcx + fs/2 + 25 || x + w < fcx - fs/2 - 25 || y > fcy + fs/2 + 25 || y + h < fcy - fs/2 - 25;
                 const clearOthers = this.obstacles.every(o => x > o.x + o.w + 10 || x + w < o.x - 10 || y > o.y + o.h + 10 || y + h < o.y - 10);
-                if (clearBall && clearFunnel && clearOthers) {
+                if (clearBall && clearFunnel && clearOthers && this.routeClearOf({ type: 'rect', x, y, w, h, isMoving: false })) {
                     this.obstacles.push({ x, y, w, h, isMoving:false, dir:'x', speed:0, range:0, startX:x, startY:y, phase:0, type:'rect',
                         spinAngle:0, spinSpeed:0, laserAngle:0, laserLength:0, laserSweepSpeed:0, hitThisLevel:false });
                     break;
@@ -1977,6 +2027,7 @@ class TiltBallGame {
         add(diff, 'bold 14px Arial', col, 20);
         const ml = this.mechLabel(cfg);
         if (ml) add(ml, 'bold 12px Arial', col, 18);
+        if (this.isBreather() && !quick) add('BREATHER LEVEL', 'bold 12px Arial', '#68d391', 18);
         const wi = this.worldIndex(this.gameMode === 'endless' ? this.endlessLevel + 4 : this.levelIntroLevel);
         if (this.gameMode === 'normal' && this.levelIntroLevel > 1 && (this.levelIntroLevel - 1) % 25 === 0 && !quick) add('NEW WORLD', 'bold 14px Arial', '#ffd700', 22);
         add(WORLDS[wi].name.toUpperCase(), '12px Arial', 'rgba(255,255,255,.65)', 18);
@@ -2799,7 +2850,7 @@ class TiltBallGame {
 
     baseTimeLimit() {
         const t = { easy:40, medium:35, hard:28, expert:22, legendary:18, master:16, grandmaster:15, ultimate:14 };
-        return t[this.getCurrentConfig().difficulty] || 30;
+        return (t[this.getCurrentConfig().difficulty] || 30) + (this.isBreather() ? 4 : 0);
     }
 
     recordTime(level, t) {
