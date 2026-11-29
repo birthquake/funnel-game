@@ -386,7 +386,9 @@
         <p id="gameOverMsg" style="font-size:13px;margin-bottom:15px;opacity:.8"></p>
         <div style="font-size:22px;font-weight:bold;color:#ffd700;margin-bottom:5px">Score: <span id="gameOverScore">0</span></div>
         <div style="font-size:13px;margin-bottom:5px"><span id="gameOverLevelLabel">Level reached:</span> <span id="gameOverLevel">1</span></div>
-        <div style="font-size:13px;margin-bottom:20px">Best: <span id="gameOverBest">0</span></div>
+        <div style="font-size:13px;margin-bottom:8px">Best: <span id="gameOverBest">0</span></div>
+        <div id="gameOverRank" style="display:none;font-size:13px;color:#63b3ed;margin-bottom:14px"></div>
+        <div style="height:12px"></div>
         <div style="display:flex;gap:10px;justify-content:center">
             <button onclick="game.restartGame()" style="background:#68d391;color:#000;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;font-weight:bold">Play Again</button>
             <button onclick="game.showLeaderboard()" style="background:#ffd700;color:#000;border:none;padding:10px 18px;border-radius:8px;cursor:pointer;font-weight:bold">Scores</button>
@@ -400,7 +402,7 @@
 <div id="skinModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:100;align-items:center;justify-content:center">
     <div style="background:linear-gradient(135deg,#1a202c,#2d3748);border:2px solid #63b3ed;border-radius:15px;padding:20px;width:90%;max-width:300px;color:#fff;text-align:center">
         <h3 style="color:#63b3ed;margin-bottom:5px">Ball Skins</h3>
-        <p style="font-size:11px;opacity:.6;margin-bottom:15px">Unlock skins by beating levels</p>
+        <p style="font-size:11px;opacity:.6;margin-bottom:15px">Unlock skins by beating levels and keeping a Daily streak</p>
         <div id="skinGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:18px"></div>
         <button onclick="game.closeSkinPicker()" style="background:#63b3ed;color:#000;border:none;padding:8px 20px;border-radius:5px;cursor:pointer;font-weight:bold">Close</button>
     </div>
@@ -427,6 +429,10 @@
     <div style="background:#1a202c;border:2px solid #63b3ed;border-radius:14px;padding:18px;width:min(340px,92vw);color:#fff;text-align:center;max-height:86vh;overflow:auto">
         <h2 style="margin-bottom:2px;color:#63b3ed">Daily Leaderboard</h2>
         <div id="boardDay" style="font-size:12px;opacity:.7;margin-bottom:10px"></div>
+        <div style="display:flex;gap:6px;justify-content:center;margin-bottom:10px">
+            <button id="tabDay" onclick="game.setBoardTab('day')" style="padding:6px 14px;border-radius:14px;border:1px solid #63b3ed;background:#63b3ed;color:#0b1020;font-weight:bold;cursor:pointer">Today</button>
+            <button id="tabWeek" onclick="game.setBoardTab('week')" style="padding:6px 14px;border-radius:14px;border:1px solid #63b3ed;background:transparent;color:#63b3ed;font-weight:bold;cursor:pointer">This week</button>
+        </div>
         <div id="boardNick" style="display:none;margin-bottom:12px">
             <div style="font-size:13px;margin-bottom:6px">Pick a nickname to join the board</div>
             <input id="nickInput" maxlength="12" autocomplete="off" placeholder="Nickname" style="padding:9px;border-radius:8px;border:1px solid #4a5568;background:#0f1424;color:#fff;font-size:15px;width:150px;text-align:center">
@@ -485,6 +491,7 @@
 
 <script>
 
+const SKIN_RGB = ['245,101,101','99,179,237','104,211,145','255,215,0','183,148,244','246,173,85','79,209,197','244,143,230'];
 const FEATURE_INFO = {
     moving:     ['MOVING BLOCKS', 'Some blocks glide back and forth'],
     mine:       ['MINES', 'Red mines cost a life. Steer clear'],
@@ -764,6 +771,15 @@ class TiltBallGame {
     }
 
     modeLevelKey() { return `${this.gameMode}:${this.gameMode === 'endless' ? this.endlessLevel : this.level}`; }
+    maybeTip() {
+        const key = this.modeLevelKey();
+        if ((this.failCounts[key] || 0) !== 2 || this.gameMode === 'rush') return;
+        const tips = { laser: 'Lasers sweep in a pattern. Wait at a safe spot and watch one full sweep first.', spinner: 'Enter just after an arm has passed, then keep moving.', mine: 'Mines stay put. Curve around them instead of squeezing between.', orbit: 'Orbiting blocks follow a circle. Cross when they are on the far side.', moving: 'Wait for the block to pass, then dash through the gap.', drift: 'The funnel moves. Aim ahead of it instead of at it.', maze: 'Follow the gaps in the glowing walls. The direct route is blocked.', bumper: 'Bumpers push you straight away. Approach them from the side.', bouncy: 'Tilt gently. Small tilts mean small bounces.', chaos: 'Everything is faster here. Take small, steady tilts.' };
+        let feats = []; try { feats = this.getLevelFeatures(); } catch(e) {}
+        const pick = ['laser', 'spinner', 'mine', 'orbit', 'moving', 'drift', 'maze', 'bumper', 'bouncy', 'chaos'].find(k => feats.includes(k));
+        if (!pick) return;
+        setTimeout(() => { if (this.gameRunning && !this.gameOverActive && !this.levelIntroActive) this.showNotification(ic('assist') + ' Tip', tips[pick], 4200); }, 1900);
+    }
     assistScale() { return (this.settings.assist && (this.failCounts[this.modeLevelKey()] || 0) >= 2) ? 0.75 : 1; }
 
     renderHearts() {
@@ -816,7 +832,7 @@ class TiltBallGame {
     showLevelSelect() {
         const grid = document.getElementById('levelGrid');
         const total = this.levelConfigs.length;
-        let html = '', starTotal = 0;
+        let html = this.practiceToggleHtml(), starTotal = 0;
         const worldCount = Math.ceil(total / 25);
         for (let w = 0; w < worldCount; w++) {
             const first = w * 25 + 1, last = Math.min(total, first + 24), W = WORLDS[w % WORLDS.length];
@@ -830,7 +846,7 @@ class TiltBallGame {
                 for (let n = first + r * 5; n < first + r * 5 + 5 && n <= last; n++) {
                     const unlocked = n <= this.maxLevel, st = this.stars[n] || 0;
                     const cls = !unlocked ? 'locked' : (n === this.maxLevel && !st ? 'cur' : (st ? 'done' : ''));
-                    html += `<div class="wcol"><div class="wnode ${cls}" ${unlocked ? `onclick="game.selectLevel(${n})"` : ''}>${unlocked ? n : ic('lock')}</div><div class="wst">${unlocked && st ? '★'.repeat(st) + '<span style="color:rgba(255,255,255,.2)">' + '★'.repeat(3 - st) + '</span>' : ''}</div></div>`;
+                    html += `<div class="wcol"><div class="wnode ${cls}" ${unlocked ? `onclick="game.pickLevel(${n})"` : ''}>${unlocked ? n : ic('lock')}</div><div class="wst">${unlocked && st ? '★'.repeat(st) + '<span style="color:rgba(255,255,255,.2)">' + '★'.repeat(3 - st) + '</span>' : ''}</div></div>`;
                 }
                 html += '</div>';
                 if (first + (r + 1) * 5 <= last) html += `<div class="wlink ${rev ? 'l' : ''}" style="--wc:${W.color}"></div>`;
@@ -842,6 +858,46 @@ class TiltBallGame {
         try { const cur = grid.querySelector('.cur') || grid.querySelector('.wnode.done:last-of-type'); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'center' }); } catch(e) {}
     }
     closeLevelSelect() { document.getElementById('levelModal').style.display = 'none'; }
+
+    practiceToggleHtml() {
+        return `<label style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;margin:0 0 10px;padding:7px;border-radius:10px;background:rgba(99,179,237,.12);color:#9fd0f5"><input type="checkbox" ${this.practiceOn ? 'checked' : ''} onchange="game.practiceOn=this.checked"> Practice mode: no lives, nothing saved</label>`;
+    }
+    pickLevel(n) { if (this.practiceOn) this.startPractice(n); else this.selectLevel(n); }
+    startPractice(n) {
+        if (n > this.maxLevel) return;
+        this.practiceOn = false;
+        this.closeLevelSelect();
+        const prev = { running: this.gameRunning, mode: this.gameMode, level: this.level, lives: this.lives, score: this.score, combo: this.combo, endless: this.endlessLevel };
+        const apply = () => {
+            if (this.gameMode !== 'practice') this.practice = prev;
+            this.gameMode = 'practice'; this._rng = null;
+            this.level = n; this.lives = 3; this.combo = 0; this.failCounts = {}; this.shieldActive = false;
+            this.setupLevel(); this.updateUI();
+            this.showNotification(ic('target') + ' Practice', `Level ${n}. Nothing is lost or saved`, 2600);
+        };
+        if (!this.gameRunning) { apply(); this.requestPermission(); }
+        else this.fadeThen(apply);
+    }
+    endPractice() {
+        const p = this.practice; this.practice = null; if (!p) return null;
+        this.gameMode = p.mode === 'practice' ? 'normal' : p.mode;
+        this.level = p.level; this.lives = p.lives; this.score = p.score; this.combo = p.combo; this.endlessLevel = p.endless;
+        this.failCounts = {}; this._rng = null; this.levelHitCount = 0;
+        return p;
+    }
+    practiceComplete() {
+        this.levelCompleting = true; this.stopTimer();
+        const fs = Math.max(this.getCurrentConfig().funnelSize, 30), fcx = this.funnelX + fs / 2, fcy = this.funnelY + fs / 2;
+        this.spawnExplosion(fcx, fcy); this.flash('160,255,200', 16, 0.22); this.soundLevelComplete();
+        this.scorePopups.push({ x: fcx, y: Math.max(fcy - 30, 24), text: 'PRACTICE CLEARED', life: 70, maxLife: 70, color: '#63b3ed' });
+        this.animateBallIntoFunnel(fcx, fcy, () => {
+            const p = this.endPractice();
+            this.levelCompleting = false;
+            if (p && p.running) { this.setupLevel(); this.updateUI(); this.renderHearts(); }
+            else { this.gameRunning = false; this.stopTimer(); this.showTitle(); }
+            this.showLevelSelect();
+        });
+    }
 
     selectLevel(n) {
         if (n > this.maxLevel) return;
@@ -899,6 +955,8 @@ class TiltBallGame {
         } catch(e) {}
     }
     _musicTick() {
+        const fast = this.gameMode === 'rush';
+        if (fast !== this._musicFast && this._musicTimer) { this._musicFast = fast; clearInterval(this._musicTimer); this._musicTimer = setInterval(() => this._musicTick(), fast ? 290 : 420); }
         if (!this.audioCtx || !this.settings.sound || !this.settings.music || !this.gameRunning || this.gamePaused || document.hidden) return;
         const scale = [0,3,5,7,10,12,15,12,10,7,5,3];
         const step = this._musicStep++;
@@ -1661,6 +1719,9 @@ class TiltBallGame {
         if (k === 1) this.skinFx.push({ type: 'ripple', x, y, life: 30, max: 30 });
         else if (k === 2) this.skinFx.push({ type: 'leaf', x, y, vx: (Math.random() - .5) * 1.2 - this.ballVelX * .1, vy: (Math.random() - .5) * 1.2 - this.ballVelY * .1 + .2, rot: Math.random() * 6, life: 42, max: 42 });
         else if (k === 3) this.skinFx.push({ type: 'spark', x: x + (Math.random() - .5) * 10, y: y + (Math.random() - .5) * 10, life: 26, max: 26, size: 3 + Math.random() * 3 });
+        else if (k === 5) this.skinFx.push({ type: 'ember', x: x + (Math.random() - .5) * 8, y: y + 2, vx: (Math.random() - .5) * .5, vy: -.5 - Math.random() * .6, life: 30, max: 30, size: 2 + Math.random() * 2 });
+        else if (k === 6) this.skinFx.push({ type: 'ribbon', x, y, life: 24, max: 24, hue: 160 + Math.sin(this.tick / 14) * 60 });
+        else if (k === 7) this.skinFx.push({ type: 'cosmic', x: x + (Math.random() - .5) * 12, y: y + (Math.random() - .5) * 12, life: 30, max: 30, hue: (this.tick * 7) % 360, size: 1.5 + Math.random() * 2 });
         else if (k === 4) {
             const pts = [[x, y]]; let px = x, py = y; const a0 = Math.random() * Math.PI * 2;
             for (let i = 0; i < 4; i++) { px += Math.cos(a0 + (Math.random() - .5) * 1.6) * 6; py += Math.sin(a0 + (Math.random() - .5) * 1.6) * 6; pts.push([px, py]); }
@@ -1678,7 +1739,7 @@ class TiltBallGame {
         this.swirl = this.swirl.filter(d => { d.a += 0.07 + nm * 0.1; d.r -= 0.45 + nm * 1.1; return d.r > fs * 0.28; });
         this._swirlC = { x: fcx, y: fcy, fs };
         if (this.settings.trail) this.emitSkinFx();
-        this.skinFx = this.skinFx.filter(f => { f.life--; if (f.type === 'leaf') { f.x += f.vx; f.y += f.vy; f.rot += .12; } return f.life > 0; });
+        this.skinFx = this.skinFx.filter(f => { f.life--; if (f.type === 'leaf') { f.x += f.vx; f.y += f.vy; f.rot += .12; } else if (f.type === 'ember') { f.x += f.vx; f.y += f.vy; } return f.life > 0; });
         this.impacts = this.impacts.filter(i => --i.life > 0);
         this.starFx = this.starFx.filter(f => { if (f.delay > 0) { f.delay--; return true; } f.x += f.vx; f.y += f.vy; f.vy -= 0.05; f.rot += f.spin; f.life--; return f.life > 0; });
         if (this.flashFx && --this.flashFx.life <= 0) this.flashFx = null;
@@ -1758,7 +1819,7 @@ class TiltBallGame {
     }
 
     // ---- extra visual effects ----
-    skinRgb() { return ['245,101,101','99,179,237','104,211,145','255,215,0','183,148,244'][this.activeSkin] || '245,101,101'; }
+    skinRgb() { return SKIN_RGB[this.activeSkin] || SKIN_RGB[0]; }
 
     drawBallLight(ctx) {
         if (!this.gameRunning || this.levelIntroActive) return;
@@ -1818,6 +1879,16 @@ class TiltBallGame {
                 ctx.fillStyle = `rgba(255,236,150,${1 - t * 0.6})`; ctx.shadowColor = '#ffd700'; ctx.shadowBlur = 6;
                 ctx.beginPath(); ctx.moveTo(f.x, f.y - s); ctx.lineTo(f.x + s * 0.3, f.y - s * 0.3); ctx.lineTo(f.x + s, f.y); ctx.lineTo(f.x + s * 0.3, f.y + s * 0.3);
                 ctx.lineTo(f.x, f.y + s); ctx.lineTo(f.x - s * 0.3, f.y + s * 0.3); ctx.lineTo(f.x - s, f.y); ctx.lineTo(f.x - s * 0.3, f.y - s * 0.3); ctx.closePath(); ctx.fill();
+            } else if (f.type === 'ember') {
+                ctx.globalAlpha = 1 - t; ctx.fillStyle = t < 0.4 ? '#fff3c4' : (t < 0.7 ? '#f6ad55' : '#dd6b20'); ctx.shadowColor = '#f6ad55'; ctx.shadowBlur = 6;
+                ctx.beginPath(); ctx.arc(f.x, f.y, f.size * (1 - t * 0.6), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+            } else if (f.type === 'ribbon') {
+                ctx.strokeStyle = `hsla(${f.hue},85%,70%,${0.55 * (1 - t)})`; ctx.lineWidth = 3 * (1 - t) + 0.5; ctx.shadowColor = `hsl(${f.hue},90%,60%)`; ctx.shadowBlur = 8;
+                ctx.beginPath(); ctx.moveTo(f.x - 9, f.y + Math.sin(t * 6) * 3); ctx.quadraticCurveTo(f.x, f.y - 6 * (1 - t), f.x + 9, f.y + Math.sin(t * 6 + 2) * 3); ctx.stroke();
+            } else if (f.type === 'cosmic') {
+                const s2 = f.size * (1 - t * 0.5); ctx.fillStyle = `hsla(${f.hue},90%,75%,${1 - t})`; ctx.shadowColor = `hsl(${f.hue},100%,65%)`; ctx.shadowBlur = 8;
+                ctx.beginPath(); ctx.moveTo(f.x, f.y - s2 * 2); ctx.lineTo(f.x + s2 * .6, f.y); ctx.lineTo(f.x, f.y + s2 * 2); ctx.lineTo(f.x - s2 * .6, f.y); ctx.closePath(); ctx.fill();
+                ctx.beginPath(); ctx.moveTo(f.x - s2 * 2, f.y); ctx.lineTo(f.x, f.y + s2 * .6); ctx.lineTo(f.x + s2 * 2, f.y); ctx.lineTo(f.x, f.y - s2 * .6); ctx.closePath(); ctx.fill();
             } else if (f.type === 'arc') {
                 ctx.strokeStyle = `rgba(225,205,255,${1 - t})`; ctx.shadowColor = '#b794f4'; ctx.shadowBlur = 8; ctx.lineWidth = 1.5; ctx.lineJoin = 'round';
                 ctx.beginPath(); f.pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
@@ -2025,7 +2096,7 @@ class TiltBallGame {
 
     drawTrail(ctx) {
         if (this.trail.length < 2) return;
-        const rgb = ['245,101,101','99,179,237','104,211,145','255,215,0','183,148,244'][this.activeSkin] || '245,101,101';
+        const rgb = SKIN_RGB[this.activeSkin] || SKIN_RGB[0];
         ctx.save();
         ctx.lineCap = 'round'; ctx.lineJoin = 'round';
         for (let i = 1; i < this.trail.length; i++) {
@@ -2267,7 +2338,7 @@ class TiltBallGame {
             ctx.translate(cx, cy); ctx.rotate(ang); ctx.scale(st * (1 - sq), (1 / st) * (1 + sq * 0.6)); ctx.rotate(-ang); ctx.translate(-cx, -cy);
         }
 
-        const skinGlows = ['rgba(245,101,101,ALPHA)','rgba(99,179,237,ALPHA)','rgba(104,211,145,ALPHA)','rgba(255,215,0,ALPHA)','rgba(183,148,244,ALPHA)'];
+        const skinGlows = ['rgba(245,101,101,ALPHA)','rgba(99,179,237,ALPHA)','rgba(104,211,145,ALPHA)','rgba(255,215,0,ALPHA)','rgba(183,148,244,ALPHA)','rgba(246,173,85,ALPHA)','rgba(79,209,197,ALPHA)','rgba(244,143,230,ALPHA)'];
         const glowBase = (skinGlows[this.activeSkin]||skinGlows[0]).replace('ALPHA','0.4');
         const glowFade = (skinGlows[this.activeSkin]||skinGlows[0]).replace('ALPHA','0');
         const glow = ctx.createRadialGradient(cx,cy,r*.5, cx,cy,r*2.5);
@@ -2281,6 +2352,9 @@ class TiltBallGame {
             ['#ffffff','#68d391','#276749'],
             ['#ffffff','#ffd700','#b7791f'],
             ['#ffffff','#b794f4','#553c9a'],
+            ['#ffffff','#f6ad55','#c05621'],
+            ['#ffffff','#4fd1c7','#6b46c1'],
+            ['#ffffff','#f687b3','#4c51bf'],
         ];
         const pal = skinPalettes[this.activeSkin] || skinPalettes[0];
         const gR = ctx.createRadialGradient(cx-r*.3,cy-r*.4,r*.1, cx,cy,r);
@@ -2367,6 +2441,7 @@ class TiltBallGame {
 
     levelComplete() {
         if (this.levelCompleting) return;
+        if (this.gameMode === 'practice') { this.practiceComplete(); return; }
         this.levelCompleting = true;
         this.stopTimer();
 
@@ -2408,7 +2483,7 @@ class TiltBallGame {
         }
         if (fch) {
             const won = elapsed < fch.time;
-            this.scorePopups.push({ x: fcx, y: Math.max(fcy - 56, 24), text: won ? 'You beat your friend!' : `Friend: ${fch.time.toFixed(1)}s. So close!`, life: 110, maxLife: 110, color: won ? '#ffd700' : '#fc8181' });
+            this.scorePopups.push({ x: fcx, y: Math.max(fcy - 56, 24), text: won ? `You beat ${fch.name || 'your friend'}!` : `${fch.name || 'Friend'}: ${fch.time.toFixed(1)}s. So close!`, life: 110, maxLife: 110, color: won ? '#ffd700' : '#fc8181' });
         }
 
         if (this.score > this.bestScore && !rushRun) {
@@ -2720,9 +2795,15 @@ class TiltBallGame {
     }
 
     timeUp() {
+        if (this.gameMode === 'practice') {
+            this.ballX = 165; this.ballY = 165; this.ballVelX = 0; this.ballVelY = 0; this.invuln = 30;
+            this.scorePopups.push({ x: 175, y: 120, text: 'TIME UP - TRY AGAIN', life: 70, maxLife: 70, color: '#f6ad55' });
+            this.startTimer(); return;
+        }
         if (this.gameMode === 'rush') { this.triggerGameOver("Time's up"); return; }
         this.combo = 0; this.levelHitCount = 0;
         const fk = this.modeLevelKey(); this.failCounts[fk] = (this.failCounts[fk] || 0) + 1;
+        this.maybeTip();
         this.ballX = 165; this.ballY = 165; this.ballVelX = 0; this.ballVelY = 0; this.invuln = 30;
         this.scorePopups.push({ x: 175, y: 120, text: 'TIME UP - TRY AGAIN', life: 70, maxLife: 70, color: '#f6ad55' });
         this.spawnParticles(175, 175, '#f6ad55', 16);
@@ -2732,6 +2813,15 @@ class TiltBallGame {
     }
 
     loseLife(reason) {
+        if (this.gameMode === 'practice') {         // practice: no lives, just try again
+            this.combo = 0; this.levelHitCount = 0;
+            if (this.settings.haptic && navigator.vibrate) navigator.vibrate([120, 60, 120]);
+            this.spawnParticles(this.ballX + 10, this.ballY + 10, '#f56565', 16);
+            this.shakeCanvas(2); this.flash('245,101,101', 14, 0.22);
+            this.scorePopups.push({ x: this.ballX + 10, y: this.ballY - 10, text: 'Try again', life: 50, maxLife: 50, color: '#fc8181' });
+            this.ballX = 165; this.ballY = 165; this.ballVelX = 0; this.ballVelY = 0; this.invuln = 60;
+            return;
+        }
         if (this.gameMode === 'rush') {            // no lives in Rush: hazards cost time instead
             this.combo = 0; this.timeLeft = Math.max(0, this.timeLeft - 3); this.updateTimerUI();
             if (this.settings.haptic && navigator.vibrate) navigator.vibrate([120, 60, 120]);
@@ -2746,6 +2836,7 @@ class TiltBallGame {
         this.combo = 0;
         const fk = this.modeLevelKey(); this.failCounts[fk] = (this.failCounts[fk] || 0) + 1;
         this.renderHearts();
+        if (this.lives > 0) this.maybeTip();
         if (this.settings.haptic && navigator.vibrate) navigator.vibrate([200,100,200,100,400]);
         this.spawnParticles(this.ballX+10, this.ballY+10, '#f56565', 20);
         this.shakeCanvas(3); this.flash('245,101,101', 20, 0.32);
@@ -2774,6 +2865,7 @@ class TiltBallGame {
         document.getElementById('gameOverShare').style.display = ((this.gameMode === 'daily' && this.getDailyBest()) || (rush && this.rushCleared > 0)) ? 'inline-flex' : 'none';
         if (this.gameMode === 'daily') this.prepareDailyCard();
         document.getElementById('gameOverClip').style.display = 'none';
+        if (this.gameMode === 'daily') this.lbNudge(); else document.getElementById('gameOverRank').style.display = 'none';
         document.getElementById('gameOverBoard').style.display = (this.gameMode === 'daily' && this.lbEnabled()) ? 'inline-flex' : 'none';
         document.getElementById('gameOverModal').style.display = 'flex';
         if (this.settings.haptic && navigator.vibrate) navigator.vibrate([400,100,400]);
@@ -2917,7 +3009,10 @@ class TiltBallGame {
             if (st.last === today) return;
             st.count = (st.last === this.dateStr(new Date(Date.now() - 864e5))) ? (st.count || 0) + 1 : 1;
             st.last = today;
+            st.best = Math.max(st.best || 0, st.count);
             localStorage.setItem('tiltSphereStreak', JSON.stringify(st));
+            const reward = this.getSkinDefs().find(k => k.streak === st.count);
+            if (reward) setTimeout(() => this.showNotification(ic('flame') + ' New ball unlocked', `${st.count} day streak: ${reward.name}`, 3500), 900);
         } catch(e) {}
     }
 
@@ -3064,29 +3159,30 @@ class TiltBallGame {
         if (!lvl) { this.showNotification('Clear a level first', 'Then you can challenge a friend to beat your time', 2800); return; }
         const t = this.bestTimes[lvl];
         const card = this._chalCard && this._chalCard.key === `c|${lvl}|${t}` ? this._chalCard : null;
-        this.shareWithCard(`I cleared TiltSphere level ${lvl} in ${t.toFixed(1)}s. Think you can beat it?`, `${SITE_URL}?lvl=${lvl}&t=${t}`, card);
+        const nm = this.lbNick();
+        this.shareWithCard(`I cleared TiltSphere level ${lvl} in ${t.toFixed(1)}s. Think you can beat it?`, `${SITE_URL}?lvl=${lvl}&t=${t}` + (nm ? `&n=${encodeURIComponent(nm)}` : ''), card);
         this.prepareChallengeCard(lvl, t);
     }
 
     checkIncomingChallenge() {
-        let lvl = 0, t = 0;
+        let lvl = 0, t = 0, who = '';
         try {
             const q = new URLSearchParams(location.search);
-            lvl = parseInt(q.get('lvl'), 10); t = parseFloat(q.get('t'));
+            lvl = parseInt(q.get('lvl'), 10); t = parseFloat(q.get('t')); who = this.lbClean(q.get('n'));
             if (q.has('lvl') || q.has('t')) history.replaceState(null, '', location.pathname);
         } catch(e) { return; }
         if (!(lvl >= 1 && lvl <= this.levelConfigs.length) || !(t > 0 && t < 600)) return;
-        this.ask('Friend challenge', `A friend cleared level ${lvl} in ${t.toFixed(1)}s. Can you beat it?`, () => this.startFriendChallenge(lvl, t), 'Play', 'Not now');
+        this.ask('Friend challenge', `${who || 'A friend'} cleared level ${lvl} in ${t.toFixed(1)}s. Can you beat it?`, () => this.startFriendChallenge(lvl, t, who), 'Play', 'Not now');
     }
 
-    startFriendChallenge(lvl, t) {
+    startFriendChallenge(lvl, t, who) {
         const apply = () => {
-            if (this.gameMode !== 'friend') this.challenge = { level: lvl, time: t, prevMode: this.gameMode, prevLevel: this.level };
-            else { this.challenge.level = lvl; this.challenge.time = t; }
+            if (this.gameMode !== 'friend') this.challenge = { level: lvl, time: t, name: who || '', prevMode: this.gameMode, prevLevel: this.level };
+            else { this.challenge.level = lvl; this.challenge.time = t; this.challenge.name = who || ''; }
             this.gameMode = 'friend'; this._rng = null;
             this.level = lvl; this.lives = 3; this.combo = 0; this.failCounts = {}; this.shieldActive = false;
             this.setupLevel(); this.updateUI();
-            this.showNotification(ic('target') + ' Friend challenge', `Beat ${t.toFixed(1)}s on level ${lvl}`, 2600);
+            this.showNotification(ic('target') + (who ? ` ${who}'s challenge` : ' Friend challenge'), `Beat ${t.toFixed(1)}s on level ${lvl}`, 2600);
         };
         if (!this.gameRunning) { apply(); this.requestPermission(); }
         else this.fadeThen(apply);
@@ -3130,13 +3226,47 @@ class TiltBallGame {
         if (!r.ok) throw new Error('bad');
         return r.json();
     }
+    weekStart() { const d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return this.dateStr(d); }
+    async lbFetchWeek() {
+        const r = await fetch(`${LB_URL}/rest/v1/daily_scores?day=gte.${this.weekStart()}&select=player_id,nickname,score,day&order=score.desc&limit=1000`, { headers: this.lbHeaders() });
+        if (!r.ok) throw new Error('bad');
+        const rows = await r.json(), by = {};
+        rows.forEach(x => { const e = by[x.player_id] || (by[x.player_id] = { player_id: x.player_id, nickname: x.nickname, score: 0, days: 0 }); e.score += x.score; e.days++; e.nickname = x.nickname; });
+        return Object.values(by).sort((a, b) => b.score - a.score).slice(0, 10).map(e => Object.assign(e, { tag: e.days + (e.days === 1 ? ' day' : ' days') }));
+    }
+    setBoardTab(t) {
+        this._boardTab = t === 'week' ? 'week' : 'day';
+        const on = 'background:#63b3ed;color:#0b1020', off = 'background:transparent;color:#63b3ed';
+        document.getElementById('tabDay').style.cssText += ';' + (this._boardTab === 'day' ? on : off);
+        document.getElementById('tabWeek').style.cssText += ';' + (this._boardTab === 'week' ? on : off);
+        document.getElementById('boardDay').textContent = this._boardTab === 'day' ? this.getDailyDateString() + '  same layout for everyone' : 'Week of ' + this.weekStart() + '  total of daily scores';
+        this.lbRender(null);
+        const tab = this._boardTab;
+        (tab === 'day' ? this.lbFetch() : this.lbFetchWeek())
+            .then(rows => { if (this._boardTab === tab) this.lbRender(rows); })
+            .catch(() => { if (this._boardTab === tab) this.lbRender('error'); });
+    }
     async showBoard() {
         if (!this.lbEnabled()) return;
-        document.getElementById('boardDay').textContent = this.getDailyDateString() + '  same layout for everyone';
         document.getElementById('boardNick').style.display = this.lbNick() ? 'none' : 'block';
         document.getElementById('boardModal').style.display = 'flex';
-        this.lbRender(null);
-        try { this.lbRender(await this.lbFetch()); } catch(e) { this.lbRender('error'); }
+        this.setBoardTab('day');
+    }
+    ordinal(n) { const v = n % 100; return n + (['th', 'st', 'nd', 'rd'][(v - 20) % 10] || ['th', 'st', 'nd', 'rd'][v] || 'th'); }
+    async lbNudge() {
+        const el = document.getElementById('gameOverRank'); if (el) el.style.display = 'none';
+        if (!this.lbEnabled() || !this.lbNick() || !this.getDailyBest()) return;
+        try {
+            await this.lbSubmit();
+            const r = await fetch(`${LB_URL}/rest/v1/daily_scores?day=eq.${this.getDailyDateString()}&select=player_id,score&order=score.desc&limit=50`, { headers: this.lbHeaders() });
+            if (!r.ok) return;
+            const rows = await r.json(), me = this.lbId(), i = rows.findIndex(x => x.player_id === me);
+            let msg;
+            if (i < 0) msg = rows.length >= 50 ? 'Outside the top 50 today. Keep climbing!' : '';
+            else if (i === 0) msg = "You're #1 on today's board!";
+            else msg = `You're ${this.ordinal(i + 1)} today. ${Math.max(1, rows[i - 1].score - rows[i].score + 1)} points to ${this.ordinal(i)}.`;
+            if (msg && el && this.gameOverActive) { el.textContent = msg; el.style.display = 'block'; }
+        } catch(e) {}
     }
     lbRender(rows) {
         const el = document.getElementById('boardList'), me = this.lbId();
@@ -3144,7 +3274,7 @@ class TiltBallGame {
         if (rows === null) { el.innerHTML = '<div style="text-align:center;opacity:.7">Loading...</div>'; return; }
         if (rows === 'error') { el.innerHTML = '<div style="text-align:center;opacity:.7">Could not load the board. Check your connection.</div>'; return; }
         if (!rows.length) { el.innerHTML = '<div style="text-align:center;opacity:.7">No scores yet today. Be the first!</div>'; return; }
-        el.innerHTML = rows.map((r, i) => `<div style="display:flex;gap:8px;padding:6px 8px;border-radius:8px;${r.player_id === me ? 'background:rgba(99,179,237,.18);' : ''}"><span style="width:22px;opacity:.7">${i + 1}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nickname)}</span><span style="color:#ffd700;font-weight:bold">${r.score}</span><span style="opacity:.6;width:44px;text-align:right">L${r.level}</span></div>`).join('');
+        el.innerHTML = rows.map((r, i) => `<div style="display:flex;gap:8px;padding:6px 8px;border-radius:8px;${r.player_id === me ? 'background:rgba(99,179,237,.18);' : ''}"><span style="width:22px;opacity:.7">${i + 1}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.nickname)}</span><span style="color:#ffd700;font-weight:bold">${r.score}</span><span style="opacity:.6;width:52px;text-align:right">${r.tag || 'L' + r.level}</span></div>`).join('');
     }
     saveNick() {
         const n = this.lbClean(document.getElementById('nickInput').value);
@@ -3334,19 +3464,26 @@ class TiltBallGame {
             { id:2, name:'Forest',  color:'#68d391', unlockAchievement:'tier_hard',      need:60  },
             { id:3, name:'Gold',    color:'#ffd700', unlockAchievement:'tier_legendary', need:100 },
             { id:4, name:'Plasma',  color:'#b794f4', unlockAchievement:'tier_master',    need:150 },
+            { id:5, name:'Ember',   color:'#f6ad55', unlockAchievement:'streak', streak:3  },
+            { id:6, name:'Aurora',  color:'#4fd1c7', unlockAchievement:'streak', streak:7  },
+            { id:7, name:'Cosmic',  color:'#f687b3', unlockAchievement:'streak', streak:14 },
         ];
     }
+
+    skinUnlocked(s) { return s.streak ? this.bestStreak() >= s.streak : (s.unlockAchievement === null || this.achievements.includes(s.unlockAchievement)); }
+    bestStreak() { try { const st = JSON.parse(localStorage.getItem('tiltSphereStreak') || '{}'); return Math.max(st.best || 0, st.count || 0); } catch(e) { return 0; } }
 
     showSkinPicker() {
         const grid  = document.getElementById('skinGrid');
         const skins = this.getSkinDefs();
         grid.innerHTML = skins.map(s => {
-            const unlocked = s.unlockAchievement === null || this.achievements.includes(s.unlockAchievement);
+            const unlocked = this.skinUnlocked(s);
             const active   = this.activeSkin === s.id;
-            const done     = Math.min(Math.max(this.maxLevel - 1, 0), s.need);
+            const need     = s.streak || s.need;
+            const done     = s.streak ? Math.min(this.bestStreak(), s.streak) : Math.min(Math.max(this.maxLevel - 1, 0), s.need);
             const status   = unlocked
                 ? `<div style="font-size:9px;opacity:.7">${active ? 'Equipped' : 'Unlocked'}</div>`
-                : `<div style="font-size:9px;opacity:.8;margin-top:1px">Beat level ${s.need}</div><div style="height:4px;border-radius:2px;background:rgba(255,255,255,.15);margin:4px 6px 0"><div style="height:100%;width:${Math.round(done / s.need * 100)}%;border-radius:2px;background:${s.color}"></div></div><div style="font-size:8px;opacity:.6;margin-top:2px">${done} / ${s.need}</div>`;
+                : `<div style="font-size:9px;opacity:.8;margin-top:1px">${s.streak ? 'Daily streak: ' + s.streak + ' days' : 'Beat level ' + s.need}</div><div style="height:4px;border-radius:2px;background:rgba(255,255,255,.15);margin:4px 6px 0"><div style="height:100%;width:${Math.round(done / need * 100)}%;border-radius:2px;background:${s.color}"></div></div><div style="font-size:8px;opacity:.6;margin-top:2px">${done} / ${need}</div>`;
             return `<div onclick="game.selectSkin(${s.id})" style="cursor:${unlocked?'pointer':'default'};padding:10px 4px;border-radius:10px;text-align:center;border:2px solid ${active?'#ffd700':'rgba(255,255,255,0.15)'};background:${active?'rgba(255,215,0,0.1)':'rgba(255,255,255,0.04)'};">
                 <div style="width:30px;height:30px;margin:0 auto;border-radius:50%;opacity:${unlocked?1:0.45};background:radial-gradient(circle at 35% 30%, #fff 0%, ${s.color} 40%, #000 130%);box-shadow:0 0 10px ${unlocked?s.color:'transparent'};position:relative">${unlocked ? '' : `<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff">${ic('lock')}</span>`}</div>
                 <div style="font-size:11px;margin-top:5px;font-weight:700">${s.name}</div>
@@ -3360,8 +3497,8 @@ class TiltBallGame {
         const skins   = this.getSkinDefs();
         const skin    = skins.find(s => s.id === id);
         if (!skin) return;
-        const unlocked = skin.unlockAchievement === null || this.achievements.includes(skin.unlockAchievement);
-        if (!unlocked) { this.showNotification(ic('lock') + ' Locked', `Beat level ${skin.need} to unlock the ${skin.name} ball`, 2500); return; }
+        const unlocked = this.skinUnlocked(skin);
+        if (!unlocked) { this.showNotification(ic('lock') + ' Locked', skin.streak ? `Play the Daily Challenge ${skin.streak} days in a row to unlock the ${skin.name} ball` : `Beat level ${skin.need} to unlock the ${skin.name} ball`, 2800); return; }
         this.activeSkin = id;
         try { localStorage.setItem('tiltSphereSkin', id.toString()); } catch(e) {}
         this.showSkinPicker();
