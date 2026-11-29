@@ -41,3 +41,4 @@ Everything lives in `index.html` (one `TiltBallGame` class). Progress is saved i
 - **Safety:** nicknames are filtered (in the game and again in the database), players can report a nickname with the flag button (three reports hide it), and `privacy.html` explains what is stored. Run `supabase-migration-2.sql` once in Supabase to switch on the database side.
 - **Tests:** `npm install` then `npm test` runs all the automated checks in `tests/`. They also run automatically on every pull request.
 - **Usage stats:** anonymous events (no nicknames, no personal data) are sent to Supabase so we can see which levels players quit on. Run `supabase-migration-3.sql` once; then open the `stats_*` views in the Table Editor. Players can switch it off in Settings.
+- **Cloud save:** optional transfer code in Settings (Back up / restore progress). Run `supabase-migration-4.sql` once. Codes are 10 characters, only a hash is stored, failed lookups are rate-limited.
